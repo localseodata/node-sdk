@@ -1,0 +1,77 @@
+{
+  "name": "@localseodata/sdk",
+  "version": "0.1.0",
+  "description": "Official Node.js / TypeScript SDK for the Local SEO Data API: local pack, Maps and organic rankings, geogrid scans, Business Profiles, reviews, citations, keywords, backlinks and AI visibility.",
+  "keywords": [
+    "local seo",
+    "seo",
+    "serp",
+    "google maps",
+    "local pack",
+    "geogrid",
+    "google business profile",
+    "reviews",
+    "citations",
+    "ai visibility",
+    "api",
+    "sdk",
+    "localseodata"
+  ],
+  "homepage": "https://localseodata.com/docs/node-sdk",
+  "bugs": {
+    "url": "https://github.com/localseodata/node-sdk/issues"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/localseodata/node-sdk.git"
+  },
+  "license": "MIT",
+  "author": "Local SEO Data (https://localseodata.com)",
+  "type": "module",
+  "main": "./dist/index.cjs",
+  "module": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "import": {
+        "types": "./dist/index.d.ts",
+        "default": "./dist/index.js"
+      },
+      "require": {
+        "types": "./dist/index.d.cts",
+        "default": "./dist/index.cjs"
+      }
+    },
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "dist",
+    "README.md",
+    "CHANGELOG.md",
+    "LICENSE"
+  ],
+  "sideEffects": false,
+  "engines": {
+    "node": ">=18"
+  },
+  "scripts": {
+    "generate": "node scripts/generate.mjs",
+    "generate:check": "node scripts/generate.mjs --check",
+    "spec:update": "node scripts/update-spec.mjs",
+    "build": "tsup",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "smoke": "node test/smoke/esm.mjs && node test/smoke/cjs.cjs",
+    "prepublishOnly": "npm run generate:check && npm run typecheck && npm test && npm run build && npm run smoke"
+  },
+  "publishConfig": {
+    "access": "public",
+    "provenance": true
+  },
+  "devDependencies": {
+    "@types/node": "^22.20.7",
+    "tsup": "^8.5.1",
+    "typescript": "^5.9.3",
+    "vitest": "^5.1.2"
+  }
+}

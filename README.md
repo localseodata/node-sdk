@@ -1,2 +1,343 @@
-# node-sdk
-Node SDK for Local SEO Data API
+# Local SEO Data Node.js SDK
+
+[![CI](https://github.com/localseodata/node-sdk/actions/workflows/ci.yml/badge.svg)](https://github.com/localseodata/node-sdk/actions/workflows/ci.yml)
+[![npm](https://img.shields.io/npm/v/@localseodata/sdk.svg)](https://www.npmjs.com/package/@localseodata/sdk)
+
+The official Node.js and TypeScript client for the [Local SEO Data API](https://localseodata.com): Google local pack, Maps and organic rankings, geogrid rank scans, Business Profiles, reviews, citation audits, keywords, backlinks and AI visibility, over one REST API.
+
+- TypeScript types included for every endpoint's parameters
+- Automatic retries with exponential backoff
+- Credit usage tracking
+- Works in Node.js (18+), Deno and Bun; zero runtime dependencies (uses the global `fetch`)
+- ESM and CommonJS builds
+
+## Install
+
+```bash
+npm install @localseodata/sdk
+```
+
+## Quick start
+
+```ts
+import { LocalSEOData } from "@localseodata/sdk";
+
+const client = new LocalSEOData({ apiKey: "sk_live_your_key" });
+
+// Local pack rankings
+const results = await client.localPack({ keyword: "plumber", location: "Denver, CO" });
+
+// Geogrid scan
+const grid = await client.geogridScan({ business: "Joe's Pizza", location: "Brooklyn, NY", keyword: "pizza", gridSize: "5x5" });
+
+// Full audit
+const audit = await client.localAudit({ businessName: "Mike's Plumbing", location: "Denver, CO" });
+```
+
+Every method returns the response's `data` object. Parameters are camelCase in the SDK and sent to the API as snake_case (`businessName` becomes `business_name`); response fields are returned exactly as the API sends them, in snake_case, as documented at [localseodata.com/docs](https://localseodata.com/docs).
+
+CommonJS works too:
+
+```js
+const { LocalSEOData } = require("@localseodata/sdk");
+```
+
+## Authentication
+
+Get an API key at [localseodata.com/signup](https://localseodata.com/signup) (every account starts with free credits). The SDK sends it as `Authorization: Bearer <key>`.
+
+```ts
+new LocalSEOData({ apiKey: "sk_live_..." }); // explicit
+new LocalSEOData(); // reads LOCALSEODATA_API_KEY, then LSD_API_KEY
+```
+
+| Option | Default | |
+|---|---|---|
+| `apiKey` | `LOCALSEODATA_API_KEY` or `LSD_API_KEY` | Your key. `sk_test_...` keys return sandbox data and cost nothing. |
+| `baseUrl` | `LOCALSEODATA_BASE_URL` or `https://api.localseodata.com` | |
+| `maxRetries` | `3` | Retries for 429, 5xx and network errors. `0` disables them. |
+| `timeoutMs` | `120000` | Per attempt. |
+| `retryBaseDelayMs` / `retryMaxDelayMs` | `500` / `60000` | Backoff bounds. |
+| `pollIntervalMs` / `waitTimeoutMs` | `3000` / `600000` | Async job polling. |
+| `headers` | | Extra headers on every request. |
+| `fetch` | `globalThis.fetch` | A custom fetch (proxies, tests). |
+
+Every method also takes a last `options` argument: `{ signal, timeoutMs, maxRetries, headers }`.
+
+## Credits
+
+Every response reports what it cost. The client keeps the last response's metadata and a running total:
+
+```ts
+await client.localPack({ keyword: "plumber", location: "Denver, CO" });
+
+client.lastResponse;
+// { requestId: "req_...", creditsUsed: 2, creditsRemaining: 398, cached: false, httpStatus: 200, headers: Headers }
+client.creditsRemaining; // 398
+client.totalCreditsUsed; // credits spent by this client instance
+
+await client.balance(); // free: { balance, monthly_balance, wallet_balance, plan }
+await client.usage();   // free: spend this period, by endpoint
+```
+
+Cached answers cost nothing (`cached: true`). `requestId` opens the full response later with `client.historyGet(requestId)`.
+
+## Errors
+
+Failed calls throw a `LocalSEODataError` subclass carrying the HTTP `status`, the API's error `code`, its `message`, the `requestId`, and the full error object as `details`:
+
+```ts
+import { LocalSEOData, LocalSEODataError, InsufficientCreditsError } from "@localseodata/sdk";
+
+try {
+  await client.geogridScan({ business: "Joe's Pizza", location: "Brooklyn, NY", keyword: "pizza", gridSize: "25x25" });
+} catch (err) {
+  if (err instanceof InsufficientCreditsError) {
+    console.log(`Need ${err.requiredCredits}, have ${err.currentBalance}`);
+  } else if (err instanceof LocalSEODataError) {
+    console.log(err.status, err.code, err.message, err.requestId);
+  } else {
+    throw err;
+  }
+}
+```
+
+| Class | When |
+|---|---|
+| `InvalidRequestError` | 400 / 422: `invalid_params`, `invalid_grid_size`, `upstream_input_rejected` |
+| `AuthenticationError` | 401: `invalid_api_key`, `expired_api_key` |
+| `InsufficientCreditsError` | 402: `insufficient_credits` (`requiredCredits`, `currentBalance`) |
+| `PermissionDeniedError` | 403: e.g. `email_not_verified`, `monitor_limit_reached` |
+| `NotFoundError` | 404: `business_not_found`, `job_not_found`, `no_results`, ... |
+| `RateLimitError` | 429 after retries ran out (`retryAfter`) |
+| `ServerError` | 5xx after retries ran out |
+| `ConnectionError` / `TimeoutError` | no response after retries ran out (`status` is `null`) |
+| `JobFailedError` | an async job finished with `status: "failed"` (`job`) |
+| `JobTimeoutError` | an async job was still running after `waitTimeoutMs` (`jobId`) |
+
+## Retries
+
+429s, 5xx responses, timeouts and network errors are retried up to `maxRetries` times (3 by default) with exponential backoff and full jitter (0.5s, 1s, 2s, ... capped at `retryMaxDelayMs`). When the API sends `Retry-After` (or `error.retry_after`), the SDK waits that long instead. Other 4xx errors are never retried.
+
+Billed `POST` calls are retried too. That is safe because the API deduplicates identical submits: a retried geogrid scan, AI sample or citation-gap job joins the job the first attempt started instead of paying twice, an identical citation audit that is still running is joined, and most other endpoints serve an identical recent call from cache at no charge. If you would rather never resend a billed call, set `maxRetries: 0` for that call.
+
+## Async jobs
+
+Geogrid scans, local audits, AI answer sampling, AI citation gap and (with `waitSeconds`) citation audits run as jobs. Status polls are free.
+
+- `geogridScan` and `localAudit` wait for the finished result by default (as in the quick start). Pass `{ wait: false }` to get the job back right away.
+- `aiSample`, `aiCitationGap` and `citationAudit` return what the API returns (the job, or the result if it is already done). Pass `{ wait: true }` to wait.
+- `waitForGeogrid`, `waitForLocalAudit`, `waitForAiSample`, `waitForAiCitationGap` and `waitForCitationAudit` take a job or a job id and poll until it is `complete` (returning the result) or `failed` (throwing `JobFailedError`).
+
+```ts
+const job = await client.geogridScan(
+  { business: "Joe's Pizza", location: "Brooklyn, NY", keyword: "pizza", gridSize: "9x9" },
+  { wait: false },
+);
+console.log(job.job_id, job.estimated_seconds);
+
+// ...later, or in another process
+const grid = await client.waitForGeogrid(job.job_id!, { pollIntervalMs: 5000, waitTimeoutMs: 15 * 60_000 });
+console.log(grid.average_rank, grid.solv);
+
+const sample = await client.aiSample({ keyword: "best plumber in Buffalo", platform: "chat_gpt", samples: 10 });
+const answers = await client.waitForAiSample(sample);
+```
+
+A `JobTimeoutError` does not cancel anything: the job keeps running and you can wait for it again with its id. Pass `{ signal }` to stop polling.
+
+## Monitors
+
+Monitors run a call on a schedule and record what changed. Managing them is free; each run costs the normal credits of its calls.
+
+```ts
+const monitor = await client.monitors.create({
+  name: "Acme Plumbing — map pack",
+  endpoint: "/v1/serp/local-pack",
+  params: { location: "Orchard Park, NY" },
+  inputs: [{ keyword: "emergency plumber" }, { keyword: "water heater repair" }],
+  target: { name: "Acme Plumbing" },
+  schedule: { every: "week", day: "mon", hourUtc: 13 },
+  deliveries: [{ type: "email", mode: "immediate" }],
+  maxCreditsPerMonth: 500,
+});
+
+await client.monitors.list();
+await client.monitors.get(monitor.id);
+await client.monitors.update(monitor.id, { inputs: [{ keyword: "emergency plumber" }] });
+await client.monitors.pause(monitor.id); // resume(id)
+await client.monitors.run(monitor.id);   // run now, at the normal price
+await client.monitors.events(monitor.id, { severity: "alert" });
+await client.monitors.series(monitor.id, { from: "2026-01-01T00:00:00Z" });
+await client.monitors.runs(monitor.id);  // getRun(id, runId)
+await client.monitors.delete(monitor.id);
+```
+
+Also: `monitors.preview(params)` (runs the first input once, saves nothing), `monitors.createAiVisibility(params)` and `monitors.shareOfVoice(id)`. Webhooks are signed with Standard Webhooks; get the secret with `client.webhookSecret()` and replace it with `client.rotateWebhookSecret()`.
+
+## Any endpoint
+
+`request` calls any path with the parameters as given (snake_case, no conversion) and returns `data`:
+
+```ts
+const data = await client.request("POST", "/v1/serp/local-pack", { keyword: "plumber", location: "Denver, CO", limit: 10 });
+const locations = await client.request("GET", "/v1/locations/search", { q: "Buffalo" });
+```
+
+## Methods
+
+One method per endpoint in the [API reference](https://localseodata.com/docs). Each method's JSDoc has the endpoint's description, cost and documented response fields.
+
+**SERP Endpoints**
+
+| Method | Endpoint | |
+|---|---|---|
+| `localPack` | `POST /v1/serp/local-pack` | Local Pack Rankings |
+| `organicSerp` | `POST /v1/serp/organic` | Full SERP Analysis |
+| `localServicesAds` | `POST /v1/serp/lsa` | Local Services Ads |
+| `maps` | `POST /v1/serp/maps` | Google Maps SERP |
+| `localFinder` | `POST /v1/serp/local-finder` | Local Finder |
+| `aiOverview` | `POST /v1/serp/ai-overview` | AI Overview |
+| `aiMode` | `POST /v1/serp/ai-mode` | AI Mode |
+
+**Business Data**
+
+| Method | Endpoint | |
+|---|---|---|
+| `businessProfile` | `POST /v1/business/profile` | Business Profile |
+| `googleReviews` | `POST /v1/business/reviews` | Google Reviews |
+| `qa` | `POST /v1/business/qa` | Google Q&A |
+
+**Composite Endpoints**
+
+| Method | Endpoint | |
+|---|---|---|
+| `localAudit` | `POST /v1/audit/local` | Local Audit |
+| `localAuditStatus(jobId)` | `GET /v1/audit/local/status/{job_id}` | Local Audit Status |
+| `citationAudit` | `POST /v1/audit/citation` | Citation Audit |
+| `reputationAudit` | `POST /v1/audit/reputation` | Reputation Audit |
+
+**Apple Maps & Bing**
+
+| Method | Endpoint | |
+|---|---|---|
+| `appleMaps` | `POST /v1/serp/apple-maps` | Apple Maps Rankings |
+| `bingLocal` | `POST /v1/serp/bing-local` | Bing Local Rankings |
+| `appleBusinessProfile` | `POST /v1/business/apple-profile` | Apple Maps Business Profile |
+| `bingBusinessProfile` | `POST /v1/business/bing-profile` | Bing Places Business Profile |
+
+**Competitive Intelligence**
+
+| Method | Endpoint | |
+|---|---|---|
+| `businessListings` | `POST /v1/business/listings` | Business Listings |
+| `multiPlatformReviews` | `POST /v1/reviews/multi-platform` | Multi-Platform Reviews |
+| `competitorAds` | `POST /v1/ads/competitor` | Competitor Ads |
+| `brandMentions` | `POST /v1/brand/mentions` | Brand Mentions |
+
+**Geogrid**
+
+| Method | Endpoint | |
+|---|---|---|
+| `geogridScan` | `POST /v1/geogrid/scan` | Geogrid Rank Scan |
+| `geogridStatus(jobId)` | `GET /v1/geogrid/status/{job_id}` | Geogrid Scan Status |
+| `geogridMap` | `POST /v1/geogrid/map` | Geogrid Map |
+
+**Composite Reports**
+
+| Method | Endpoint | |
+|---|---|---|
+| `competitorGap` | `POST /v1/report/competitor-gap` | Competitor Gap Report |
+| `reviewVelocity` | `POST /v1/reviews/velocity` | Review Velocity |
+| `localAuthority` | `POST /v1/score/local-authority` | Local Authority Score |
+| `keywordOpportunities` | `POST /v1/keywords/local-opportunities` | Keyword Opportunities |
+
+**Audits**
+
+| Method | Endpoint | |
+|---|---|---|
+| `profileHealth` | `POST /v1/profile/health` | Business Profile Health |
+| `citationConsistency` | `POST /v1/audit/citation-consistency` | Citation Consistency Check |
+
+**Keyword Research**
+
+| Method | Endpoint | |
+|---|---|---|
+| `searchVolume` | `POST /v1/keywords/search-volume` | Keyword Search Volume |
+| `keywordOverview` | `POST /v1/keywords/overview` | Keyword Overview |
+| `keywordSuggestions` | `POST /v1/keywords/suggestions` | Keyword Suggestions |
+| `keywordsForSite` | `POST /v1/keywords/for-site` | Keywords for Site |
+| `relatedKeywords` | `POST /v1/keywords/related` | Related Keywords |
+| `keywordTrends` | `POST /v1/keywords/trends` | Google Trends |
+
+**AI Optimization**
+
+| Method | Endpoint | |
+|---|---|---|
+| `aiKeywordData` | `POST /v1/ai/keyword-data` | AI Keyword Data |
+| `aiMentions` | `POST /v1/ai/mentions` | LLM Mentions |
+| `aiTopSources` | `POST /v1/ai/top-sources` | LLM Top Sources |
+| `aiTopPages` | `POST /v1/ai/top-pages` | LLM Top Pages |
+| `aiVisibility` | `POST /v1/ai/visibility` | AI Visibility Score |
+| `aiCompare` | `POST /v1/ai/compare` | AI Compare |
+| `aiLlmResponse` | `POST /v1/ai/llm-response` | LLM Response |
+| `aiScraper` | `POST /v1/ai/scraper` | AI Answer Capture |
+
+**AI Visibility**
+
+| Method | Endpoint | |
+|---|---|---|
+| `aiMatch` | `POST /v1/ai/match` | AI Entity Match |
+| `aiSample` | `POST /v1/ai/sample` | AI Answer Sampling |
+| `aiSampleStatus(jobId)` | `GET /v1/ai/sample/status/{job_id}` | AI Sample Status |
+| `aiCitationGap` | `POST /v1/ai/citation-gap` | AI Citation Gap |
+| `aiCitationGapStatus(jobId)` | `GET /v1/ai/citation-gap/status/{job_id}` | AI Citation Gap Status |
+
+**Backlinks & Site**
+
+| Method | Endpoint | |
+|---|---|---|
+| `backlinkSummary` | `POST /v1/backlinks/summary` | Backlinks Summary |
+| `backlinkGap` | `POST /v1/backlinks/gap` | Backlink Gap Analysis |
+| `pageAudit` | `POST /v1/site/page-audit` | Page Audit |
+
+**Getting Started**
+
+| Method | Endpoint | |
+|---|---|---|
+| `historySearch` | `GET /v1/history` | History Search |
+| `historyGet(id)` | `GET /v1/history/{id}` | History Get |
+
+**Locations**
+
+| Method | Endpoint | |
+|---|---|---|
+| `locationSearch` | `GET /v1/locations/search` | Location Search |
+
+**Account, jobs and monitors**
+
+| Method | Endpoint |
+|---|---|
+| `balance()` | `GET /v1/account/balance` |
+| `usage()` | `GET /v1/account/usage` |
+| `webhookSecret()` / `rotateWebhookSecret()` | `GET /v1/account/webhook-secret`, `POST /v1/account/webhook-secret/rotate` |
+| `citationAuditStatus(jobId)` | `GET /v1/audit/citation/status/{job_id}` |
+| `waitForGeogrid`, `waitForLocalAudit`, `waitForAiSample`, `waitForAiCitationGap`, `waitForCitationAudit` | the matching status endpoint, polled |
+| `monitors.list / get / create / preview / createAiVisibility / update / pause / resume / delete / run / runs / getRun / events / series / shareOfVoice` | `/v1/monitors...` |
+| `request(method, path, params)` | any |
+
+## Development
+
+```bash
+npm install
+npm run generate     # regenerate src/endpoints.ts from spec/openapi.json
+npm run typecheck
+npm test
+npm run build && npm run smoke
+```
+
+`src/endpoints.ts` is generated from `spec/openapi.json` (the spec the API serves at `https://localseodata.com/openapi.json`) by `scripts/generate.mjs` and committed. To pick up new endpoints, run `npm run spec:update && npm run generate`.
+
+## License
+
+MIT
