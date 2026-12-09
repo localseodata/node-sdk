@@ -1,9 +1,9 @@
-# Local SEO Data Node.js SDK
+# Local SEO Data Node.js SDK: a Local SEO API client for Node.js and TypeScript
 
 [![CI](https://github.com/localseodata/node-sdk/actions/workflows/ci.yml/badge.svg)](https://github.com/localseodata/node-sdk/actions/workflows/ci.yml)
 [![npm](https://img.shields.io/npm/v/@localseodata/sdk.svg)](https://www.npmjs.com/package/@localseodata/sdk)
 
-The official Node.js and TypeScript client for the [Local SEO Data API](https://localseodata.com): Google local pack, Maps and organic rankings, geogrid rank scans, Business Profiles, reviews, citation audits, keywords, backlinks and AI visibility, over one REST API.
+**`@localseodata/sdk` is the official Node.js and TypeScript SDK for the [Local SEO Data API](https://localseodata.com), a local SEO API that returns Google local pack, Maps and organic rankings, geogrid rank scans, Google Business Profiles, reviews, citation audits, keyword data, backlinks and AI visibility from one API key.** Install it, pass your key, and every endpoint is one typed method call.
 
 - TypeScript types included for every endpoint's parameters
 - Automatic retries with exponential backoff
@@ -41,6 +41,24 @@ CommonJS works too:
 ```js
 const { LocalSEOData } = require("@localseodata/sdk");
 ```
+
+## What you can build
+
+The SDK covers every Local SEO Data endpoint, so the usual local SEO jobs are a call or two each:
+
+| To | Use | More |
+|---|---|---|
+| Track local pack and Google Maps rankings | `localPack`, `maps` | [Local Pack API](https://localseodata.com/local-pack-api) |
+| Run geogrid rank scans with SoLV, ARP and ATRP | `geogridScan`, `geogridMap` | [Local Rank Tracking API](https://localseodata.com/local-rank-tracking-api) |
+| Pull a Google Business Profile | `businessProfile` | [Google Business Profile API](https://localseodata.com/google-business-profile-api) |
+| Read and monitor Google reviews | `googleReviews` | [Google Reviews API](https://localseodata.com/google-reviews-api) |
+| Audit NAP citations across directories | `citationAudit` | [Citation Audit API](https://localseodata.com/citation-audit-api) |
+| Check rankings on Apple Maps and Bing | `appleMaps`, `bingLocal` | [Apple Maps API](https://localseodata.com/apple-maps-api) |
+| Research local keywords | `keywordSuggestions`, `searchVolume` | [Keyword Suggestions API](https://localseodata.com/keyword-suggestions-api) |
+| Measure how often ChatGPT, Gemini and AI Mode recommend a business | `aiSample`, `aiVisibility` | [AI Visibility API](https://localseodata.com/ai-visibility-api) |
+| Find the sources AI answers cite for competitors | `aiCitationGap` | [AI Citation Gap API](https://localseodata.com/ai-citation-gap-api) |
+
+Weekly tracking with alerts runs on the API's own scheduler through `client.monitors`, so there is no cron job to host. See [Monitors](#monitors).
 
 ## Authentication
 
@@ -325,6 +343,35 @@ One method per endpoint in the [API reference](https://localseodata.com/docs). E
 | `waitForGeogrid`, `waitForLocalAudit`, `waitForAiSample`, `waitForAiCitationGap`, `waitForCitationAudit` | the matching status endpoint, polled |
 | `monitors.list / get / create / preview / createAiVisibility / update / pause / resume / delete / run / runs / getRun / events / series / shareOfVoice` | `/v1/monitors...` |
 | `request(method, path, params)` | any |
+
+## FAQ
+
+### What is the Local SEO Data Node.js SDK?
+
+It is the official Node.js and TypeScript client for the Local SEO Data API. `npm install @localseodata/sdk` gives you one method per endpoint, with retries, credit tracking and waiting on async jobs built in.
+
+### How much does it cost?
+
+The SDK is free and MIT licensed. API calls are paid per call from a credit balance that never expires: 1 credit is $0.005, a local pack check is 2 credits and a 5x5 geogrid is 50. New accounts get 400 free credits, and `sk_test_` keys return realistic sample data for free. See [pricing](https://localseodata.com/pricing).
+
+### Can I track Google Maps rankings with Node.js?
+
+Yes. `geogridScan` searches a keyword from every point of a grid around a business and returns its rank at each point with share of local voice (SoLV), average rank (ARP) and average total rank (ATRP). `localPack` and `maps` check a single location.
+
+### Does it work with AI agents?
+
+Yes. Call the SDK from your agent's tools, or connect the agent to the same tools through the [Local SEO Data MCP server](https://localseodata.com/docs/mcp-server) instead of writing code.
+
+### Is there a Python version?
+
+Yes, the [Python SDK](https://github.com/localseodata/python-sdk) has the same methods and behavior.
+
+## Related projects
+
+- [Local Rank Tracker](https://github.com/localseodata/local-rank-tracker): free, open-source geogrid rank tracker built on this API
+- [Local AI Visibility Tracker](https://github.com/localseodata/local-ai-visibility-tracker): free, open-source tracker for ChatGPT, Gemini and Google AI Mode recommendations
+- [Python SDK](https://github.com/localseodata/python-sdk)
+- [Local SEO Skills](https://github.com/madeinsweats/localseoskills): open-source local SEO skills for Claude, powered by the same data
 
 ## Development
 
