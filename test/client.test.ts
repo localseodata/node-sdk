@@ -460,3 +460,9 @@ describe("generated surface", () => {
     }
   });
 });
+
+it("VERSION matches package.json", async () => {
+  const { VERSION } = await import("../src/index.js");
+  const pkg = (await import("../package.json", { with: { type: "json" } })).default as { version: string };
+  expect(VERSION).toBe(pkg.version);
+});

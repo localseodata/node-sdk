@@ -338,6 +338,14 @@ npm run build && npm run smoke
 
 `src/endpoints.ts` is generated from `spec/openapi.json` (the spec the API serves at `https://localseodata.com/openapi.json`) by `scripts/generate.mjs` and committed. To pick up new endpoints, run `npm run spec:update && npm run generate`.
 
+## Releasing
+
+Publishing runs in GitHub Actions (`.github/workflows/publish.yml`) when a `v*` tag is pushed, with `npm publish --provenance`:
+
+1. One time: create an npm granular access token with read and write access to the `@localseodata` scope (or an automation token) on an account that is a member of the `localseodata` org, and save it as the `NPM_TOKEN` secret of the GitHub `npm` environment (Settings → Environments → `npm`), or as a repository secret.
+2. Bump `version` in `package.json` (and `src/version.ts`) and `CHANGELOG.md`, merge to `main`.
+3. `git tag v0.1.0 && git push origin v0.1.0`. The workflow checks the tag matches the version, runs the checks and tests, builds, smoke-tests and publishes.
+
 ## License
 
 MIT
