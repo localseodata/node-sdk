@@ -1,0 +1,72 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: Test (Node ${{ matrix.node }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        # The dev toolchain (vitest, tsup) needs Node 22+; the built package is checked on 18 and 20 below.
+        node: [22, 24]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node }}
+          cache: npm
+      - run: npm ci
+      - name: Generated code is up to date
+        run: npm run generate:check
+      - run: npm run typecheck
+      - run: npm test
+      - run: npm run build
+      - run: npm run smoke
+      - name: Package contents
+        run: npm pack --dry-run
+      - uses: actions/upload-artifact@v4
+        if: matrix.node == 22
+        with:
+          name: dist
+          path: dist
+          retention-days: 3
+
+  runtimes:
+    name: Built package on ${{ matrix.runtime }}
+    needs: test
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        runtime: [node18, node20, deno, bun]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: dist
+          path: dist
+      - uses: actions/setup-node@v4
+        if: startsWith(matrix.runtime, 'node')
+        with:
+          node-version: ${{ matrix.runtime == 'node18' && 18 || 20 }}
+      - if: startsWith(matrix.runtime, 'node')
+        run: node test/smoke/esm.mjs && node test/smoke/cjs.cjs
+      - uses: denoland/setup-deno@v2
+        if: matrix.runtime == 'deno'
+        with:
+          deno-version: v2.x
+      - if: matrix.runtime == 'deno'
+        run: deno run --allow-read --allow-env test/smoke/runtime.mjs
+      - uses: oven-sh/setup-bun@v2
+        if: matrix.runtime == 'bun'
+      - if: matrix.runtime == 'bun'
+        run: bun test/smoke/runtime.mjs && bun test/smoke/esm.mjs
