@@ -387,11 +387,11 @@ npm run build && npm run smoke
 
 ## Releasing
 
-Publishing runs in GitHub Actions (`.github/workflows/publish.yml`) when a `v*` tag is pushed, with `npm publish --provenance`:
+Publishing runs in GitHub Actions (`.github/workflows/publish.yml`) with npm Trusted Publishing, so no npm token is stored anywhere:
 
-1. One time: create an npm granular access token with read and write access to the `@localseodata` scope (or an automation token) on an account that is a member of the `localseodata` org, and save it as the `NPM_TOKEN` secret of the GitHub `npm` environment (Settings → Environments → `npm`), or as a repository secret.
+1. One time: on npmjs.com, the package's Settings → Trusted publishing links it to GitHub Actions (organization `localseodata`, repository `node-sdk`, workflow `publish.yml`, environment `npm`) with `npm publish` allowed.
 2. Bump `version` in `package.json` (and `src/version.ts`) and `CHANGELOG.md`, merge to `main`.
-3. `git tag v0.1.0 && git push origin v0.1.0`. The workflow checks the tag matches the version, runs the checks and tests, builds, smoke-tests and publishes.
+3. `git tag v0.1.1 && git push origin v0.1.1`, or run the workflow from the Actions tab on `main`. A tag must match the version. The workflow runs the checks and tests, builds, smoke-tests and publishes with provenance.
 
 ## License
 

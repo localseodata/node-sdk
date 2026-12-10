@@ -1,13 +1,17 @@
 name: Publish to npm
 
-# Runs when a version tag is pushed: git tag v0.1.0 && git push origin v0.1.0
+# Publishes with npm Trusted Publishing (OIDC): no token is stored anywhere.
+# Runs when a version tag is pushed (git tag v0.1.1 && git push origin v0.1.1),
+# or by hand from the Actions tab ("Run workflow" on main) to publish the
+# version in package.json.
 on:
   push:
     tags: ["v*"]
+  workflow_dispatch:
 
 permissions:
   contents: read
-  id-token: write # npm provenance
+  id-token: write # trusted publishing and provenance
 
 jobs:
   publish:
@@ -20,7 +24,10 @@ jobs:
           node-version: 22
           registry-url: https://registry.npmjs.org
           cache: npm
+      # Trusted publishing needs npm 11.5.1 or later; Node 22 ships npm 10.
+      - run: npm install -g npm@latest
       - name: Tag matches package.json version
+        if: github.ref_type == 'tag'
         run: |
           version="$(node -p 'require("./package.json").version')"
           if [ "v${version}" != "${GITHUB_REF_NAME}" ]; then
@@ -34,5 +41,3 @@ jobs:
       - run: npm run build
       - run: npm run smoke
       - run: npm publish --provenance --access public
-        env:
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
