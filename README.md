@@ -164,6 +164,33 @@ const answers = await client.waitForAiSample(sample);
 
 A `JobTimeoutError` does not cancel anything: the job keeps running and you can wait for it again with its id. Pass `{ signal }` to stop polling.
 
+## Reviews, authority and keyword opportunities
+
+```ts
+// Google, Bing and Apple ratings in one call (9 credits for all three)
+const multi = await client.multiPlatformReviews({ businessName: "Acme Plumbing", location: "Denver, CO", platforms: ["google", "bing", "apple"] });
+console.log(multi.combined_rating); // null when no platform has a rating
+for (const [platform, p] of Object.entries(multi.platforms) as [string, any][]) {
+  console.log(platform, p.matched, p.rating, p.count, p.recent_trend);
+}
+for (const missing of multi.unavailable_platforms ?? []) console.log("unavailable:", missing.platform, missing.reason); // refunded
+
+// Praise and complaint themes are opt-in on googleReviews, reviewVelocity and reputationAudit
+const velocity = await client.reviewVelocity({ businessName: "Acme Plumbing", location: "Denver, CO", sentiment: true });
+for (const theme of velocity.sentiment?.negative ?? []) console.log(theme.label, theme.count, theme.quote); // sentiment is null if the model read failed (not charged)
+
+// Local authority: citations are scored by default and a fresh directory check can take up to 90s
+const authority = await client.localAuthority({ businessName: "Acme Plumbing", location: "Denver, CO" });
+const citations = authority.breakdown.citations; // null when not scored; see authority.notes
+const quick = await client.localAuthority({ businessName: "Acme Plumbing", location: "Denver, CO", citations: false });
+
+// Keyword opportunities, with the competitor domains that rank for each keyword (+20 credits each)
+const opps = await client.keywordOpportunities({ businessName: "Acme Plumbing", location: "Denver, CO", competitors: ["rivalplumbing.com"] });
+for (const kw of opps.keywords) console.log(kw.keyword, kw.search_volume, kw.keyword_difficulty, kw.competition_level, kw.competitors);
+```
+
+`multiPlatformReviews` no longer accepts `"trustpilot"` (`ReviewPlatform` is `"google" | "bing" | "apple"`), and the API rejects it with a 400 (`InvalidRequestError`). Keep the client's default 120-second `timeoutMs` (or pass `{ timeoutMs: 120_000 }`) for `localAuthority` with citations on.
+
 ## Monitors
 
 Monitors run a call on a schedule and record what changed. Managing them is free; each run costs the normal credits of its calls.

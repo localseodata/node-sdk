@@ -197,6 +197,134 @@ describe("errors", () => {
   });
 });
 
+describe("endpoints changed on 2026-12-15", () => {
+  const sentiment = {
+    positive: [{ label: "Fast response", count: 4, quote: "They came within the hour." }],
+    negative: [{ label: "Pricing", count: 2, quote: "A bit expensive." }],
+    reviews_analyzed: 20,
+    model: "claude-sonnet-5",
+  };
+
+  it("multiPlatformReviews sends google/bing/apple and returns the new per-platform shape", async () => {
+    const data = {
+      platforms: {
+        google: { matched: true, rating: 4.6, count: 212, recent_trend: "improving", data_source: "google_reviews" },
+        bing: { matched: true, rating: 4.2, count: 18, recent_trend: null, data_source: "bing_places" },
+      },
+      combined_rating: 4.57,
+      total_reviews: 230,
+      unavailable_platforms: [{ platform: "apple", reason: "lookup failed" }],
+    };
+    const { fetch, calls } = mockFetch(ok(data, { credits_used: 4 }));
+    const res = await client(fetch).multiPlatformReviews({ businessName: "Acme", location: "Denver, CO", platforms: ["google", "bing", "apple"] });
+    expect(`${calls[0].method} ${calls[0].url.pathname}`).toBe("POST /v1/reviews/multi-platform");
+    expect(calls[0].body).toEqual({ business_name: "Acme", location: "Denver, CO", platforms: ["google", "bing", "apple"] });
+    expect(res.platforms.google.recent_trend).toBe("improving");
+    expect(res.platforms.trustpilot).toBeUndefined();
+    expect(res.unavailable_platforms[0].platform).toBe("apple");
+  });
+
+  it("multiPlatformReviews: trustpilot is rejected by the API and not a valid platform type", async () => {
+    const { fetch, calls } = mockFetch(apiError(400, "invalid_params", 'platforms: "trustpilot" is not supported.'));
+    // @ts-expect-error "trustpilot" is no longer a ReviewPlatform
+    const err = await client(fetch).multiPlatformReviews({ businessName: "Acme", location: "Denver, CO", platforms: ["trustpilot"] }).catch((e) => e);
+    expect(err).toBeInstanceOf(InvalidRequestError);
+    expect(err.message).toContain("trustpilot");
+    expect(calls).toHaveLength(1);
+  });
+
+  it("multiPlatformReviews: combined_rating can be null", async () => {
+    const { fetch } = mockFetch(
+      ok({ platforms: { apple: { matched: false, rating: null, count: 0, recent_trend: null, data_source: "apple_maps" } }, combined_rating: null, total_reviews: 0 }),
+    );
+    const res = await client(fetch).multiPlatformReviews({ businessName: "Acme", location: "Denver, CO", platforms: ["apple"] });
+    expect(res.combined_rating).toBeNull();
+  });
+
+  it.each([
+    ["googleReviews", "/v1/business/reviews", { reviews: [], total_reviews: 212, average_rating: 4.6 }],
+    ["reviewVelocity", "/v1/reviews/velocity", { reviews_per_month: 3.2, rating_trend: "stable", reply_rate: 0.5 }],
+    [
+      "reputationAudit",
+      "/v1/audit/reputation",
+      { reputation_score: 81, platforms: { google: { rating: 4.6, count: 212, trend: null } }, response_rate: 0.5, recommendations: [] },
+    ],
+  ] as const)("%s: sentiment is opt-in", async (method, path, data) => {
+    const { fetch, calls } = mockFetch(ok(data), ok({ ...data, sentiment }));
+    const c = client(fetch);
+    const plain = await c[method]({ businessName: "Acme", location: "Denver, CO" });
+    const withSentiment = await c[method]({ businessName: "Acme", location: "Denver, CO", sentiment: true });
+    expect(calls.map((r) => `${r.method} ${r.url.pathname}`)).toEqual([`POST ${path}`, `POST ${path}`]);
+    expect(calls[0].body).toEqual({ business_name: "Acme", location: "Denver, CO" });
+    expect(calls[1].body).toEqual({ business_name: "Acme", location: "Denver, CO", sentiment: true });
+    expect(plain).not.toHaveProperty("sentiment");
+    expect(plain).not.toHaveProperty("sentiment_themes");
+    expect(withSentiment.sentiment.negative[0].label).toBe("Pricing");
+  });
+
+  it("localAuthority sends citations and handles a null citations component", async () => {
+    const data = {
+      authority_score: 74,
+      breakdown: {
+        ranking: { score: 20, max: 25, detail: "#2 in the local pack" },
+        reviews: { score: 24, max: 30, detail: "212 reviews, 4.6 stars" },
+        profile: { score: 15, max: 25, detail: "Profile 60% complete" },
+        citations: null,
+      },
+      percentile: "Top 25%",
+      notes: ["Citations were not scored (citations: false); the score is out of the other three parts, rescaled to 100."],
+    };
+    const { fetch, calls } = mockFetch(ok(data, { credits_used: 10 }));
+    const res = await client(fetch).localAuthority({ businessName: "Acme", location: "Denver, CO", citations: false });
+    expect(calls[0].body).toEqual({ business_name: "Acme", location: "Denver, CO", citations: false });
+    expect(res.breakdown.citations).toBeNull();
+    expect(res.notes).toHaveLength(1);
+  });
+
+  it("localAuthority: the default timeout outlasts a 90-second directory check", async () => {
+    vi.useFakeTimers();
+    try {
+      const slow = (async (_url: unknown, init: RequestInit) =>
+        new Promise<Response>((resolve, reject) => {
+          const t = setTimeout(() => resolve(ok({ authority_score: 70 })), 100_000);
+          init.signal!.addEventListener("abort", () => {
+            clearTimeout(t);
+            reject(new DOMException("aborted", "AbortError"));
+          });
+        })) as typeof fetch;
+      const c = client(slow, { maxRetries: 0 });
+      expect(c.timeoutMs).toBeGreaterThanOrEqual(120_000);
+      const pending = c.localAuthority({ businessName: "Acme", location: "Denver, CO" });
+      await vi.advanceTimersByTimeAsync(100_000);
+      expect((await pending).authority_score).toBe(70);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("keywordOpportunities sends competitors and returns the new keyword shape", async () => {
+    const data = {
+      keywords: [
+        {
+          keyword: "emergency plumber",
+          search_volume: 880,
+          keyword_difficulty: 34,
+          competition_level: "HIGH",
+          competitors: [{ domain: "rivalplumbing.com", position: 3 }],
+        },
+      ],
+      competitors: [{ domain: "rivalplumbing.com", status: "ok", keywords_ranked: 1 }],
+      ranking_scope: "country",
+    };
+    const { fetch, calls } = mockFetch(ok(data, { credits_used: 24 }));
+    const res = await client(fetch).keywordOpportunities({ businessName: "Acme", location: "Denver, CO", competitors: ["rivalplumbing.com"] });
+    expect(`${calls[0].method} ${calls[0].url.pathname}`).toBe("POST /v1/keywords/local-opportunities");
+    expect(calls[0].body).toEqual({ business_name: "Acme", location: "Denver, CO", competitors: ["rivalplumbing.com"] });
+    expect(Object.keys(res.keywords[0]).sort()).toEqual(["competition_level", "competitors", "keyword", "keyword_difficulty", "search_volume"]);
+    expect(res.ranking_scope).toBe("country");
+  });
+});
+
 describe("retries", () => {
   it("retries 429 and 5xx, then succeeds", async () => {
     const { fetch, calls } = mockFetch(

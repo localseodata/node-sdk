@@ -9,6 +9,9 @@ export type GridSize =
   | "3x3" | "5x5" | "7x7" | "9x9" | "11x11" | "13x13"
   | "15x15" | "17x17" | "19x19" | "21x21" | "23x23" | "25x25";
 
+/** Platforms {@link Endpoints.multiPlatformReviews} reads. */
+export type ReviewPlatform = "google" | "bing" | "apple";
+
 /** Parameters for {@link Endpoints.localPack} (`POST /v1/serp/local-pack`). */
 export interface LocalPackParams {
   /** Search keyword (e.g. "plumber") */
@@ -51,6 +54,8 @@ export interface GoogleReviewsParams {
   sort?: string;
   /** Number of reviews. Default: 10, max: 100 */
   limit?: number;
+  /** Read praise and complaint themes from the reviews with a model. Default: false. Priced only when true: 7 credits per model call (one per 10 reviews read, up to 50, plus one merge call when there is more than one batch), settled on the calls that answered */
+  sentiment?: boolean;
 }
 
 /** Parameters for {@link Endpoints.localAudit} (`POST /v1/audit/local`). */
@@ -165,8 +170,8 @@ export interface MultiPlatformReviewsParams {
   location: string;
   /** Google Place ID for exact matching — recommended for multi-location brands, where name+location lookups can return empty */
   placeId?: string;
-  /** Platforms to include. Options: "google", "trustpilot". Default: both. */
-  platforms?: Array<string>;
+  /** Platforms to include: "google", "bing", "apple". Default: all three. "trustpilot" is no longer supported and is rejected with a 400 */
+  platforms?: ReviewPlatform[];
 }
 
 /** Parameters for {@link Endpoints.reputationAudit} (`POST /v1/audit/reputation`). */
@@ -175,6 +180,8 @@ export interface ReputationAuditParams {
   businessName: string;
   /** City and state */
   location: string;
+  /** Read praise and complaint themes from the reviews with a model. Default: false. Priced only when true: 7 credits per model call (one per 10 reviews read, up to 50, plus one merge call when there is more than one batch), settled on the calls that answered */
+  sentiment?: boolean;
 }
 
 /** Parameters for {@link Endpoints.geogridScan} (`POST /v1/geogrid/scan`). */
@@ -241,6 +248,8 @@ export interface ReviewVelocityParams {
   placeId?: string;
   /** "30d", "90d", "6m", "1y". Default: "90d" */
   period?: string;
+  /** Read praise and complaint themes from the reviews with a model. Default: false. Priced only when true: 7 credits per model call (one per 10 reviews read, up to 50, plus one merge call when there is more than one batch), settled on the calls that answered */
+  sentiment?: boolean;
 }
 
 /** Parameters for {@link Endpoints.localAuthority} (`POST /v1/score/local-authority`). */
@@ -251,6 +260,8 @@ export interface LocalAuthorityParams {
   location: string;
   /** Primary keyword for rank component */
   keyword?: string;
+  /** Score the citations component. Default: true. false leaves it out (breakdown.citations is null) and rescales the score to the other three parts */
+  citations?: boolean;
 }
 
 /** Parameters for {@link Endpoints.keywordOpportunities} (`POST /v1/keywords/local-opportunities`). */
@@ -261,6 +272,8 @@ export interface KeywordOpportunitiesParams {
   location: string;
   /** Business category to expand keywords beyond primary */
   category?: string;
+  /** 1-3 competitor domains to check each keyword against (country-level organic positions). Adds 20 credits each; a failed lookup is refunded */
+  competitors?: Array<string>;
 }
 
 /** Parameters for {@link Endpoints.profileHealth} (`POST /v1/profile/health`). */
@@ -772,18 +785,15 @@ export abstract class Endpoints extends BaseClient {
   /**
    * Google Reviews
    *
-   * Get Google reviews with star ratings, text, dates, and owner replies. Also available for Trustpilot via the multi-platform endpoint.
+   * Get Google reviews with star ratings, text, dates, and owner replies. Pass sentiment: true for model-read praise and complaint themes. Bing and Apple ratings are available via the multi-platform endpoint.
    *
-   * Cost: 1 credit per 10 reviews ($0.005).
+   * Cost: 1 credit per 10 reviews ($0.005); sentiment adds 7 credits per model call (8 credits at the default limit of 10).
    *
    * Documented response fields (`data`):
-   * - `author_name` — Reviewer name
-   * - `rating` — Star rating (1-5)
-   * - `text` — Review text
-   * - `date` — When the review was posted
-   * - `owner_reply` — Owner's reply if present
-   * - `owner_reply_date` — Approximate: worked out from Google's relative wording. Null with no reply, or when it would fall before the review
-   * - `owner_reply_time_ago` — Google's own wording for when the owner replied, e.g. '3 months ago'
+   * - `reviews` — Reviews: {author_name, author_url, rating, text, date, owner_reply, owner_reply_date, owner_reply_time_ago}
+   * - `total_reviews` — Total reviews on the profile
+   * - `average_rating` — Profile rating
+   * - `sentiment` — Only when sentiment is true: {positive: [{label, count, quote}], negative: [...], reviews_analyzed, model}. count is the number of distinct reviews citing the theme and quote is taken from one of them. null if the model read failed (not charged)
    *
    * `POST /v1/business/reviews`
    * @see https://localseodata.com/docs/reviews
@@ -1046,14 +1056,15 @@ export abstract class Endpoints extends BaseClient {
   /**
    * Multi-Platform Reviews
    *
-   * Get reviews from Google and Trustpilot combined in a single call. Includes cross-platform sentiment analysis and rating comparison.
+   * Get Google, Bing Places and Apple Maps ratings and review counts for one business in a single call, with a combined rating weighted by review count. Google also gets a recent trend worked out from review dates.
    *
-   * Cost: 6 credits ($0.03).
+   * Cost: 9 credits ($0.045) for all three platforms (Google 1, Bing 3, Apple 5).
    *
    * Documented response fields (`data`):
-   * - `platforms` — Per-platform breakdown with rating, count, and trend
-   * - `combined_rating` — Weighted average across all platforms
-   * - `total_reviews` — Total reviews across all platforms
+   * - `platforms` — One entry per platform asked for: {matched, rating, count, recent_trend, data_source}. rating is null without a match. recent_trend ("improving", "stable", "declining") is computed for Google only and is null without a review in the last 90 days; it is always null for Bing and Apple
+   * - `combined_rating` — Rating across the platforms, weighted by review count; null when no platform has a rating
+   * - `total_reviews` — Reviews across the platforms
+   * - `unavailable_platforms` — Only when a lookup failed: [{platform, reason}]. That platform is refunded and the response is not cached
    *
    * `POST /v1/reviews/multi-platform`
    * @see https://localseodata.com/docs/multi-platform-reviews
@@ -1065,14 +1076,16 @@ export abstract class Endpoints extends BaseClient {
   /**
    * Reputation Audit
    *
-   * Cross-platform reputation analysis combining reviews from Google and Trustpilot with sentiment analysis and response rate scoring.
+   * Reputation analysis of a business's Google reviews: a 0-100 score from rating, review volume and owner response rate, the rating trend from review dates, and recommendations. Pass sentiment: true for model-read praise and complaint themes (reported, not scored).
    *
-   * Cost: 30 credits ($0.15).
+   * Cost: 30 credits ($0.15); with sentiment, 72 are reserved and it settles on the model calls made.
    *
    * Documented response fields (`data`):
-   * - `reputation_score` — Overall reputation score (0-100)
-   * - `sentiment` — Positive and negative theme analysis
-   * - `recommendations` — Actionable reputation improvements
+   * - `reputation_score` — Overall reputation score (0-100): rating 45 + volume 33 + response rate 22
+   * - `platforms` — {google: {rating, count, trend}}. trend ("improving", "stable", "declining") comes from review dates, null without recent dated reviews
+   * - `response_rate` — Share of reviews with an owner reply
+   * - `sentiment` — Only when sentiment is true: {positive: [{label, count, quote}], negative: [...], reviews_analyzed, model}. count is the number of distinct reviews citing the theme and quote is taken from one of them. null if the model read failed (not charged)
+   * - `recommendations` — Actionable reputation improvements; with sentiment, names the most common complaint
    *
    * `POST /v1/audit/reputation`
    * @see https://localseodata.com/docs/reputation-audit
@@ -1199,21 +1212,18 @@ export abstract class Endpoints extends BaseClient {
   /**
    * Review Velocity
    *
-   * Track review count trends, rating changes, reply rates, and top sentiment themes over time for any business.
+   * Track review count trends, rating changes and reply rates over time for any business. Pass sentiment: true for model-read praise and complaint themes.
    *
-   * Cost: 6 credits ($0.03).
+   * Cost: 6 credits ($0.03); with sentiment, 48 are reserved and it settles on the model calls made (e.g. 27 for 20 reviews with text).
    *
    * Documented response fields (`data`):
    * - `reviews_per_month` — Average new reviews per month in the period
    * - `rating_trend` — "improving", "stable", or "declining"
-   * - `reply_rate` — Percentage of reviews with owner replies (0-1)
-   * - `sentiment_themes` — Top positive and negative themes from review text
    * - `current_rating` — Rating as it stands now
    * - `period_rating` — Average rating of the reviews left inside the period, which is what moved the current figure
-   * - `review_count_by_month` — Reviews gained per month across the period
-   * - `platforms` — Per-platform rating and review count
-   * - `combined_rating` — Rating across every platform, weighted by review count
-   * - `total_reviews` — Reviews across every platform
+   * - `reply_rate` — Percentage of reviews with owner replies (0-1)
+   * - `review_count_by_month` — Reviews gained per month across the period: [{month, count, avg_rating}]
+   * - `sentiment` — Only when sentiment is true: {positive: [{label, count, quote}], negative: [...], reviews_analyzed, model}. count is the number of distinct reviews citing the theme and quote is taken from one of them. null if the model read failed (not charged). Replaces sentiment_themes, which was removed
    *
    * `POST /v1/reviews/velocity`
    * @see https://localseodata.com/docs/review-velocity
@@ -1225,14 +1235,17 @@ export abstract class Endpoints extends BaseClient {
   /**
    * Local Authority Score
    *
-   * Composite 0-100 score aggregating local pack rank, review count, rating, Google Business Profile completeness, and citation consistency into a single authority metric.
+   * Composite 0-100 score aggregating local pack rank, review count, rating, Google Business Profile completeness, and citations into a single authority metric. Citations come from a citation audit this account ran for the business in the last 30 days (free), otherwise from a check of 8 core directories, which can take 20-90 seconds. Pass citations: false to skip them.
    *
-   * Cost: 10 credits ($0.05).
+   * Cost: 10-30 credits ($0.05-$0.15): 30 are reserved; it settles to 10 when a recent citation audit is reused or nothing could be checked, and to 10 + 2.5 per directory searched otherwise. citations: false is 10.
+   *
+   * With `citations` on, a fresh directory check can take up to 90 seconds. The client's default 120-second `timeoutMs` covers it; if you lower it, pass `{ timeoutMs: 120_000 }` here or `citations: false`.
    *
    * Documented response fields (`data`):
    * - `authority_score` — Composite local authority score (0-100)
-   * - `breakdown` — Score breakdown by component: ranking, reviews, profile, citations
+   * - `breakdown` — Score by component: ranking (max 25), reviews (max 30), profile (max 25), each {score, max, detail}, and citations (max 20): {score, max, detail, source ("citation_audit" or "directory_check"), found, checked, checked_at}, or null when not scored
    * - `percentile` — How the business ranks relative to local competitors
+   * - `notes` — Why a component was not scored, when one was not
    *
    * `POST /v1/score/local-authority`
    * @see https://localseodata.com/docs/local-authority
@@ -1244,16 +1257,14 @@ export abstract class Endpoints extends BaseClient {
   /**
    * Keyword Opportunities
    *
-   * Discover the top 10 local keywords with search difficulty, competitor rankings, and whether the target business currently appears for each keyword.
+   * Discover the top local keywords for a business with search volume, keyword difficulty and Google Ads competition. Pass up to 3 competitor domains to see which of them rank organically for each keyword.
    *
-   * Cost: 4 credits ($0.02).
+   * Cost: 4 credits ($0.02), plus 20 per competitor domain.
    *
    * Documented response fields (`data`):
-   * - `keyword` — Local search keyword
-   * - `difficulty` — Estimated difficulty score (0-100)
-   * - `your_rank` — Business's current rank (null = not ranking)
-   * - `top_competitor` — Top-ranking competitor for this keyword
-   * - `competitor_rank` — Top competitor's rank
+   * - `keywords` — Up to 20 keywords: {keyword, search_volume, keyword_difficulty (0-100, or null), competition_level ("LOW", "MEDIUM", "HIGH" or null; Google Ads competition)}. With competitors, each also has competitors: [{domain, position}] for those that rank for it
+   * - `competitors` — Only with competitors: [{domain, status ("ok" or "failed"), keywords_ranked}]
+   * - `ranking_scope` — Only with competitors: "country" (positions are country-level organic, not the local pack)
    *
    * `POST /v1/keywords/local-opportunities`
    * @see https://localseodata.com/docs/keyword-opportunities

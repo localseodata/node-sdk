@@ -44,6 +44,13 @@ const PARAM_TYPE_OVERRIDES = {
   "geogrid_scan.grid_size": "GridSize",
   "geogrid_scan.center": "{ lat: number; lng: number }",
   "geogrid_scan.zoom": '"auto" | number',
+  "multi_platform_reviews.platforms": "ReviewPlatform[]",
+};
+
+/** SDK notes appended to a method's description. */
+const NOTES = {
+  local_authority:
+    "With `citations` on, a fresh directory check can take up to 90 seconds. The client's default 120-second `timeoutMs` covers it; if you lower it, pass `{ timeoutMs: 120_000 }` here or `citations: false`.",
 };
 
 const camel = (s) => s.replace(/_([a-z0-9])/g, (_, c) => c.toUpperCase());
@@ -137,6 +144,7 @@ for (const { path, method, op } of ops) {
   const docsUrl = (op.externalDocs?.url ?? "").replace(/\?.*$/, "");
   const dataProps = op.responses?.["200"]?.content?.["application/json"]?.schema?.allOf?.[1]?.properties?.data?.properties ?? {};
   const docLines = [op.summary, "", description];
+  if (NOTES[id]) docLines.push("", NOTES[id]);
   if (Object.keys(dataProps).length) {
     docLines.push("", "Documented response fields (`data`):");
     for (const [f, s] of Object.entries(dataProps)) docLines.push(`- \`${f}\`${s.description ? ` — ${s.description}` : ""}`);
@@ -201,6 +209,9 @@ import type { ApiData, Job, RequestOptions, WaitOptions } from "./types.js";
 export type GridSize =
   | "3x3" | "5x5" | "7x7" | "9x9" | "11x11" | "13x13"
   | "15x15" | "17x17" | "19x19" | "21x21" | "23x23" | "25x25";
+
+/** Platforms {@link Endpoints.multiPlatformReviews} reads. */
+export type ReviewPlatform = "google" | "bing" | "apple";
 
 `;
 
